@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use auto_hash_map::AutoMap;
 use bincode::{Decode, Encode};
 use either::Either;
@@ -2842,12 +2842,12 @@ fn check_state_is_not_evictable(
     if has_unevictable_cell {
         return Ok(());
     }
-    Err(anyhow!(
+    bail!(
         "{} created a `State`, but none of its cells has a value type with `evict = \"never\"`. \
          Evicting a `State` can lose invalidations. Use `#[turbo_tasks::value(evict = \
          \"never\")]` for the value type that contains the `State`.",
         task_name()
-    ))
+    )
 }
 
 pub fn mark_invalidator() {
