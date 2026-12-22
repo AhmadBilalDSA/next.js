@@ -695,6 +695,14 @@ function applyModuleFactoryName(factory) {
         value: 'module evaluation'
     });
 }
+/// <reference path="./runtime-utils.ts" />
+// Every federation module in this runtime shares the same state. Other runtimes
+// may define different providers for the same scope and must not share it.
+contextPrototype.B = {
+    shareScopes: Object.create(null),
+    initScopes: Object.create(null),
+    remoteInitializations: Object.create(null)
+};
 /// <reference path="../shared/runtime/runtime-utils.ts" />
 /// A 'base' utilities to support runtime can have externals.
 /// Currently this is for node.js / edge runtime both.
@@ -907,8 +915,10 @@ function requireChunk(chunkPath, sourceModuleId) {
 }
 contextPrototype.l = loadChunkAsync;
 function loadChunkAsyncByUrl(chunkUrl) {
-    const path1 = url.fileURLToPath(new URL(chunkUrl, RUNTIME_ROOT));
-    return loadChunkAsync.call(this, path1);
+    // Node's chunk loader only reads local files. The browser's optional
+    // load-event flag does not change how Node loads a chunk from disk.
+    const file = new URL(chunkUrl, url.pathToFileURL(RUNTIME_ROOT + path.sep));
+    return loadChunkAsync.call(this, url.fileURLToPath(file));
 }
 contextPrototype.L = loadChunkAsyncByUrl;
 // Shared runtime primitive: the root that on-disk chunk paths are resolved
