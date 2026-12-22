@@ -1,4 +1,4 @@
-;!function(){try { var e="undefined"!=typeof globalThis?globalThis:"undefined"!=typeof global?global:"undefined"!=typeof window?window:"undefined"!=typeof self?self:{},n=(new e.Error).stack;n&&((e._debugIds|| (e._debugIds={}))[n]="01553b3f-f74f-9dd4-0ff5-3c06adc63c2d")}catch(e){}}();
+;!function(){try { var e="undefined"!=typeof globalThis?globalThis:"undefined"!=typeof global?global:"undefined"!=typeof window?window:"undefined"!=typeof self?self:{},n=(new e.Error).stack;n&&((e._debugIds|| (e._debugIds={}))[n]="d9972748-83b6-11c0-7c30-5d3a73df4671")}catch(e){}}();
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "output/0rv8_turbopack-tests_tests_snapshot_debug-ids_browser_input_index_0bjegbrfzt05o.js",
     {"otherChunks":["output/0_9x_turbopack-tests_tests_snapshot_debug-ids_browser_input_index_03ibyvsq4xsbk.js"],"runtimeModuleIds":["[project]/turbopack/crates/turbopack-tests/tests/snapshot/debug-ids/browser/input/index.js [test] (ecmascript)"]}
@@ -540,7 +540,6 @@ contextPrototype.r = commonJsRequire;
  * `require.context` and require/import expression runtime.
  */ function moduleContextFactory(ids, mode = 0) {
     const context = this;
-    const parentModule = this.m;
     const map = {};
     for(let i = 0; i < ids.length; i += 2){
         const entry = ids[i + 1];
@@ -555,8 +554,9 @@ contextPrototype.r = commonJsRequire;
         } else {
             id = ()=>entry;
             if (mode === 0) {
-                // inlined require implementation, which gives an ignored module empty exports
-                module = ()=>entry === undefined ? {} : getOrInstantiateModuleFromParent(entry, parentModule).exports;
+                // Like `require()`, which has a different implementation when there are async modules. An
+                // ignored module has empty exports.
+                module = ()=>entry === undefined ? {} : context.r(entry);
             } else if (entry === undefined) {
                 module = ()=>Promise.resolve({});
             } else if (mode === 1) {
@@ -2780,5 +2780,5 @@ chunkListsToRegister.forEach(registerChunkList);
 })();
 
 
-//# debugId=01553b3f-f74f-9dd4-0ff5-3c06adc63c2d
+//# debugId=d9972748-83b6-11c0-7c30-5d3a73df4671
 //# sourceMappingURL=0_9x_turbopack-tests_tests_snapshot_debug-ids_browser_input_index_0bjegbrfzt05o.js.map
