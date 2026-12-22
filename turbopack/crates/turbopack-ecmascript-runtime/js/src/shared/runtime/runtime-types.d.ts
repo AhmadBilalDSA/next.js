@@ -161,38 +161,6 @@ interface ModuleWithDirection extends Module {
   parents: ModuleId[]
 }
 
-type FederationFactory = () => unknown
-type FederationInitScope = unknown[]
-type FederationShareScope = Record<string, Record<string, FederationProvider>>
-
-interface FederationProvider {
-  get: () => FederationFactory | Promise<FederationFactory>
-  from: string
-  eager: boolean
-  loaded?: 0 | 1
-}
-
-interface FederationContainer {
-  init: (
-    scope: FederationShareScope,
-    initScope: FederationInitScope
-  ) => void | Promise<void>
-  get: (
-    request: string,
-    initScope: FederationInitScope
-  ) => FederationFactory | Promise<FederationFactory>
-}
-
-interface ModuleFederationRuntimeState {
-  shareScopes: Record<string, FederationShareScope>
-  initScopes: Record<string, FederationInitScope>
-  remoteInitializations: Record<
-    string,
-    Promise<FederationContainer> | undefined
-  >
-  toNamespace(value: unknown): unknown
-}
-
 interface TurbopackBaseContext<M> {
   a: AsyncModule
   e: Exports
@@ -210,7 +178,6 @@ interface TurbopackBaseContext<M> {
   m: Module
   c: ModuleCache<M>
   M: ModuleFactories
-  B: ModuleFederationRuntimeState
   R: ResolvePathFromModule
   l: LoadChunk
   L: LoadChunkByUrl

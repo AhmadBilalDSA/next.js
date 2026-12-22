@@ -75,9 +75,9 @@ pub const TURBOPACK_ESM_REEXPORT: &TurbopackRuntimeFunctionShortcut = make_short
 pub const TURBOPACK_EXPORT_VALUE: &TurbopackRuntimeFunctionShortcut = make_shortcut!("v");
 pub const TURBOPACK_EXPORT_URL: &TurbopackRuntimeFunctionShortcut = make_shortcut!("q");
 pub const TURBOPACK_EXPORT_NAMESPACE: &TurbopackRuntimeFunctionShortcut = make_shortcut!("n");
+const TURBOPACK_FEDERATION_NAMESPACE: &TurbopackRuntimeFunctionShortcut = make_shortcut!("B");
 pub const TURBOPACK_CACHE: &TurbopackRuntimeFunctionShortcut = make_shortcut!("c");
 pub const TURBOPACK_MODULES: &TurbopackRuntimeFunctionShortcut = make_shortcut!("M");
-pub const TURBOPACK_MODULE_FEDERATION: &TurbopackRuntimeFunctionShortcut = make_shortcut!("B");
 pub const TURBOPACK_LOAD: &TurbopackRuntimeFunctionShortcut = make_shortcut!("l");
 pub const TURBOPACK_LOAD_BY_URL: &TurbopackRuntimeFunctionShortcut = make_shortcut!("L");
 pub const TURBOPACK_CLEAR_CHUNK_CACHE: &TurbopackRuntimeFunctionShortcut = make_shortcut!("C");
@@ -109,11 +109,11 @@ pub const TURBOPACK_RUNTIME_FUNCTION_SHORTCUTS: [(&str, &TurbopackRuntimeFunctio
     ("__turbopack_export_value__", TURBOPACK_EXPORT_VALUE),
     ("__turbopack_export_url__", TURBOPACK_EXPORT_URL),
     ("__turbopack_export_namespace__", TURBOPACK_EXPORT_NAMESPACE),
-    ("__turbopack_modules__", TURBOPACK_MODULES),
     (
-        "__turbopack_module_federation__",
-        TURBOPACK_MODULE_FEDERATION,
+        "__turbopack_federation_namespace__",
+        TURBOPACK_FEDERATION_NAMESPACE,
     ),
+    ("__turbopack_modules__", TURBOPACK_MODULES),
     ("__turbopack_load__", TURBOPACK_LOAD),
     ("__turbopack_load_by_url__", TURBOPACK_LOAD_BY_URL),
     ("__turbopack_dynamic__", TURBOPACK_DYNAMIC),
