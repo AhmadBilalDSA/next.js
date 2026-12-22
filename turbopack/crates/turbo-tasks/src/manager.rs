@@ -53,6 +53,7 @@ use crate::{
     task::local_task::{LocalTask, LocalTaskSpec, LocalTaskType},
     task_statistics::TaskStatisticsApi,
     util::{IdFactory, StaticOrArc},
+    value_type::Evictability,
 };
 
 /// Common base trait for [`TurboTasksApi`] and [`TurboTasks`]. Provides APIs for creating tasks
@@ -913,6 +914,15 @@ struct CurrentTaskState {
     /// True if the current task uses an external invalidator
     has_invalidator: bool,
 
+    /// True if this execution created a [`State`][crate::State]. Checked when the execution
+    /// completes, see [`check_state_is_not_evictable`].
+    created_state: bool,
+
+    /// Tasks whose serialized cells changed because this execution registered its invalidator in
+    /// one of their [`State`][crate::State]s. They are invalidated just before the execution
+    /// completes, see [`invalidate_serialization_on_completion`].
+    pending_serialization_invalidations: FxHashSet<TaskId>,
+
     /// True if we're in a top-level task (e.g. `.run_once(...)` or `.run(...)`).
     /// Eventually consistent reads are not allowed in top-level tasks.
     in_top_level_task: bool,
@@ -942,6 +952,8 @@ impl CurrentTaskState {
             #[cfg(feature = "verify_determinism")]
             stateful: false,
             has_invalidator: false,
+            created_state: false,
+            pending_serialization_invalidations: FxHashSet::default(),
             in_top_level_task,
             cell_counters: Some(AutoMap::default()),
             local_tasks: LocalTaskTracker::new(),
@@ -960,6 +972,8 @@ impl CurrentTaskState {
             #[cfg(feature = "verify_determinism")]
             stateful: false,
             has_invalidator: false,
+            created_state: false,
+            pending_serialization_invalidations: FxHashSet::default(),
             in_top_level_task,
             cell_counters: None,
             local_tasks: LocalTaskTracker::new(),
@@ -1820,11 +1834,15 @@ impl<B: Backend + 'static> TurboTasks<B> {
 
     fn finish_current_task_state(&self) -> FinishedTaskState {
         CURRENT_TASK_STATE.with(|cell| {
-            let current_task_state = &*cell.write().unwrap();
+            let current_task_state = &mut *cell.write().unwrap();
             FinishedTaskState {
                 #[cfg(feature = "verify_determinism")]
                 stateful: current_task_state.stateful,
                 has_invalidator: current_task_state.has_invalidator,
+                created_state: current_task_state.created_state,
+                pending_serialization_invalidations: take(
+                    &mut current_task_state.pending_serialization_invalidations,
+                ),
             }
         })
     }
@@ -1974,6 +1992,12 @@ impl<B: Backend> Executor<TurboTasks<B>, ScheduledTask, TaskPriority> for TurboT
                                 };
 
                                 let finished_state = this.finish_current_task_state();
+                                // Queue new `State` invalidators for persistence before publishing
+                                // this execution's result, so a later snapshot can't save the
+                                // result without also saving its invalidator.
+                                for task in finished_state.pending_serialization_invalidations {
+                                    this.invalidate_serialization(task);
+                                }
                                 let (
                                     cell_counters,
                                     has_provisional_reads,
@@ -2003,6 +2027,14 @@ impl<B: Backend> Executor<TurboTasks<B>, ScheduledTask, TaskPriority> for TurboT
                                         has_provisional_reads,
                                         leaked_provisional_read_refs,
                                     )
+                                });
+                                let result = result.and_then(|value| {
+                                    if finished_state.created_state && !task_id.is_transient() {
+                                        check_state_is_not_evictable(&cell_counters, || {
+                                            this.backend.get_task_name(task_id, &*this)
+                                        })?;
+                                    }
+                                    Ok(value)
                                 });
                                 // A `KeyedReadRef` / `LazyReadRef` (or its future) that outlives
                                 // the execution is a bug in the task function. Complete the
@@ -2146,6 +2178,12 @@ struct FinishedTaskState {
 
     /// True if the task uses an external invalidator
     has_invalidator: bool,
+
+    /// See [`CurrentTaskState::created_state`].
+    created_state: bool,
+
+    /// See [`CurrentTaskState::pending_serialization_invalidations`].
+    pending_serialization_invalidations: FxHashSet<TaskId>,
 }
 
 impl<B: Backend + 'static> TurboTasksCallApi for TurboTasks<B> {
@@ -2759,6 +2797,57 @@ pub fn get_serialization_invalidator() -> SerializationInvalidator {
         };
         SerializationInvalidator::new(task_id)
     })
+}
+
+/// Records that the current execution created a [`State`][crate::State].
+pub(crate) fn mark_state_created() {
+    CURRENT_TASK_STATE.with(|cell| cell.write().unwrap().created_state = true)
+}
+
+/// Invalidates the serialization of `task` just before the current execution completes.
+///
+/// [`State::get`][crate::State::get] can't do that directly: the caller may hold the mutex of other
+/// `State`s of the same task, and invalidating the serialization can wait for a snapshot that
+/// encodes them, or encode them itself.
+pub(crate) fn invalidate_serialization_on_completion(task: TaskId) {
+    if task.is_transient() {
+        return;
+    }
+    CURRENT_TASK_STATE.with(|cell| {
+        cell.write()
+            .unwrap()
+            .pending_serialization_invalidations
+            .insert(task);
+    })
+}
+
+/// Checks a successful persistent execution that created a [`State`][crate::State]. Fails when it
+/// has no cell with [`Evictability::Never`].
+///
+/// When a `State` is evicted while a task still holds a reference to it, that task registers its
+/// invalidator in the old copy, and changes of the restored copy don't invalidate it.
+///
+/// It's not known which cell contains the `State`, so this doesn't detect a `State` in an evictable
+/// cell when the task also has an unrelated `evict = "never"` cell.
+fn check_state_is_not_evictable(
+    cell_counters: &AutoMap<ValueTypeId, u32, BuildHasherDefault<FxHasher>, 8>,
+    task_name: impl FnOnce() -> String,
+) -> Result<()> {
+    let has_unevictable_cell = cell_counters.keys().any(|&ty| {
+        matches!(
+            registry::get_value_type(ty).evictability,
+            Evictability::Never
+        )
+    });
+    if has_unevictable_cell {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "{} created a `State`, but none of its cells has a value type with `evict = \"never\"`. \
+         Evicting a `State` can lose invalidations. Use `#[turbo_tasks::value(evict = \
+         \"never\")]` for the value type that contains the `State`.",
+        task_name()
+    ))
 }
 
 pub fn mark_invalidator() {

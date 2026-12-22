@@ -11,7 +11,8 @@ use tracing::trace_span;
 
 use crate::{
     Invalidator, OperationValue, SerializationInvalidator, get_invalidator,
-    get_serialization_invalidator, manager::with_turbo_tasks,
+    get_serialization_invalidator,
+    manager::{invalidate_serialization_on_completion, mark_state_created, with_turbo_tasks},
 };
 
 #[derive(Encode, Decode)]
@@ -28,8 +29,10 @@ impl<T> StateInner<T> {
         }
     }
 
-    pub fn add_invalidator(&mut self, invalidator: Invalidator) {
-        self.invalidators.insert(invalidator);
+    /// Returns `true` when the invalidator was not registered before.
+    #[must_use]
+    fn add_invalidator(&mut self, invalidator: Invalidator) -> bool {
+        self.invalidators.insert(invalidator)
     }
 
     /// Sets the value and returns the drained invalidators. The caller MUST
@@ -205,6 +208,13 @@ pub mod parking_lot_mutex_bincode {
 /// needed for [strong consistency]. [`OperationVc`] ensures that function calls are reconnected
 /// with the parent/child call graph.
 ///
+/// The value type that contains the `State` must use `#[turbo_tasks::value(evict = "never")]`.
+/// Otherwise a task that still holds a reference to an evicted `State` would register itself as
+/// dependent in the old copy, and later changes would not invalidate it. A successful persistent
+/// task execution fails its completion check when it creates a `State`, but no cell with such a
+/// value type. The check is task-level, so it can't detect an evictable `State` alongside an
+/// unrelated non-evictable cell.
+///
 /// When reading a `State` with [`State::get`], the state itself (though not any values inside of
 /// it) is marked as a dependency of the current task.
 ///
@@ -247,6 +257,7 @@ impl<T> State<T> {
     where
         T: OperationValue,
     {
+        mark_state_created();
         Self {
             serialization_invalidator: get_serialization_invalidator(),
             inner: Mutex::new(StateInner::new(value)),
@@ -259,8 +270,12 @@ impl<T> State<T> {
     pub fn get(&self) -> StateRef<'_, T> {
         let invalidator = get_invalidator();
         let mut inner = self.inner.lock();
-        if let Some(invalidator) = invalidator {
-            inner.add_invalidator(invalidator);
+        if let Some(invalidator) = invalidator
+            && inner.add_invalidator(invalidator)
+        {
+            // The invalidators are serialized with the state. A snapshot might already have
+            // persisted the state without this one.
+            invalidate_serialization_on_completion(self.serialization_invalidator.task());
         }
         StateRef::new(inner, Some(&self.serialization_invalidator))
     }
