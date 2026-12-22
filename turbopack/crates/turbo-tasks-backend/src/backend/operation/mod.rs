@@ -1970,8 +1970,11 @@ impl<'a> TaskGuard<'a> {
     }
 
     pub fn invalidate_serialization(&mut self) {
-        // TODO this causes race conditions, since we never know when a value is changed. We can't
-        // "snapshot" the value correctly.
+        // This must be called before the value is changed, in the same operation (see
+        // `TurboTasksApi::run_as_operation`), like `State` does. Then a snapshot that has captured
+        // the task, but not encoded it yet, gets the old value.
+        // TODO callers that change the value first cause race conditions: such a snapshot might
+        // contain the new value.
         // Serialization invalidation is about cell data (e.g. a `State` mutated in place), so only
         // the Data category is marked modified. Tracking Meta here would be wrong: callers only
         // restore Data, and persisting an unrestored Meta would overwrite the stored Meta with an

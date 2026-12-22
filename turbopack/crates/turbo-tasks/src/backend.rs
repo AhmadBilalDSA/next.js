@@ -427,6 +427,15 @@ pub trait Backend: Sized + Sync + Send {
 
     fn invalidate_serialization(&self, _task: TaskId, _turbo_tasks: &TurboTasks<Self>) {}
 
+    /// Calls `operation` exactly once. A snapshot must be captured either before or after it.
+    fn run_as_operation(&self, operation: &mut dyn FnMut()) {
+        operation();
+    }
+
+    /// Marks the currently executing `task` as dirty, so that changes of its cells and output
+    /// invalidate the tasks depending on them. The execution doesn't become stale.
+    fn mark_own_task_dirty(&self, task: TaskId, turbo_tasks: &TurboTasks<Self>);
+
     fn try_start_task_execution<'a>(
         &'a self,
         task: TaskId,

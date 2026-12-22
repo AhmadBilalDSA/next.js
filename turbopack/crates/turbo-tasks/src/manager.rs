@@ -139,6 +139,10 @@ pub trait TurboTasksApi: TurboTasksCallApi + Sync + Send {
 
     fn invalidate_serialization(&self, task: TaskId);
 
+    /// Calls `operation` exactly once, as a single backend operation: a snapshot is captured either
+    /// before or after it. `operation` can call other methods that change tasks.
+    fn run_as_operation(&self, operation: &mut dyn FnMut());
+
     fn try_read_task_output(
         &self,
         task: TaskId,
@@ -1014,6 +1018,8 @@ struct CurrentTaskStateInner {
     /// [`ProvisionalReadDependency::fail_execution`]). A drop can't return it, so the execution
     /// fails with it when it completes.
     deferred_error: Mutex<Option<anyhow::Error>>,
+    /// See [`mark_dirty_before_publishing`].
+    dirty_before_publishing: AtomicBool,
     state: RwLock<CurrentTaskState>,
 }
 
@@ -1034,6 +1040,7 @@ impl CurrentTaskStateHandle {
                 provisional_read_counter: AtomicU32::new(0),
                 alive_provisional_read_refs: AtomicU32::new(0),
                 deferred_error: Mutex::new(None),
+                dirty_before_publishing: AtomicBool::new(false),
                 state: RwLock::new(state),
             }),
         }
@@ -1832,6 +1839,19 @@ impl<B: Backend + 'static> TurboTasks<B> {
         );
     }
 
+    /// Marks the current task `task` as dirty if [`mark_dirty_before_publishing`] was called in
+    /// this execution.
+    ///
+    /// The request is never cleared: local tasks of the execution can update cells in parallel, and
+    /// each of them must see the task dirty before it does. Marking a dirty task again is cheap.
+    fn mark_own_task_dirty_if_needed(&self, task: TaskId) {
+        let needed =
+            CURRENT_TASK_STATE.with(|ts| ts.inner.dirty_before_publishing.load(Ordering::Relaxed));
+        if needed {
+            self.backend.mark_own_task_dirty(task, self);
+        }
+    }
+
     fn finish_current_task_state(&self) -> FinishedTaskState {
         CURRENT_TASK_STATE.with(|cell| {
             let current_task_state = &mut *cell.write().unwrap();
@@ -1991,6 +2011,7 @@ impl<B: Backend> Executor<TurboTasks<B>, ScheduledTask, TaskPriority> for TurboT
                                     (result, _) => result,
                                 };
 
+                                this.mark_own_task_dirty_if_needed(task_id);
                                 let finished_state = this.finish_current_task_state();
                                 // Queue new `State` invalidators for persistence before publishing
                                 // this execution's result, so a later snapshot can't save the
@@ -2314,6 +2335,10 @@ impl<B: Backend + 'static> TurboTasksApi for TurboTasks<B> {
         self.backend.invalidate_serialization(task, self);
     }
 
+    fn run_as_operation(&self, operation: &mut dyn FnMut()) {
+        self.backend.run_as_operation(operation);
+    }
+
     #[track_caller]
     fn try_read_task_output(
         &self,
@@ -2461,6 +2486,7 @@ impl<B: Backend + 'static> TurboTasksApi for TurboTasks<B> {
         content_hash: Option<CellHash>,
         verification_mode: VerificationMode,
     ) {
+        self.mark_own_task_dirty_if_needed(task);
         self.backend.update_task_cell(
             task,
             index,
@@ -2819,6 +2845,24 @@ pub(crate) fn invalidate_serialization_on_completion(task: TaskId) {
             .pending_serialization_invalidations
             .insert(task);
     })
+}
+
+/// Marks the current task as dirty before its execution updates a cell or completes.
+///
+/// An execution of a clean task is assumed to produce the same cells and output as before, so it
+/// doesn't invalidate the tasks depending on them. That's wrong when it has read a new value that
+/// has not invalidated the task yet.
+///
+/// This is deferred for the same reason as [`invalidate_serialization_on_completion`]. Does nothing
+/// outside of a task execution.
+pub(crate) fn mark_dirty_before_publishing() {
+    let _ = CURRENT_TASK_STATE.try_with(|ts| {
+        if ts.current_task_id().is_some() {
+            ts.inner
+                .dirty_before_publishing
+                .store(true, Ordering::Relaxed);
+        }
+    });
 }
 
 /// Checks a successful persistent execution that created a [`State`][crate::State]. Fails when it
